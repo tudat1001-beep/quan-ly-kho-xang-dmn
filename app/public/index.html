@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quản lý Kho Xăng dầu & DMN</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-tag">PHIÊN BẢN 01 NGƯỜI DÙNG</div>
+        <h1>Kho Xăng dầu & DMN</h1>
+        <div class="brand-sub" id="sidebarMeta">Thủ kho: Trường · Kỳ 2026-01</div>
+      </div>
+      <nav id="nav"></nav>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="pageTitle">Tổng quan</h2>
+          <p id="pageDesc" class="muted"></p>
+        </div>
+        <div class="topbar-actions" id="topbarActions"></div>
+      </header>
+      <div id="toast" class="toast hidden"></div>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modalTitle">Nhập liệu</h3>
+        <button class="modal-close" onclick="closeModal()" title="Đóng">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

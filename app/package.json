@@ -1,0 +1,13 @@
+{
+  "name": "quan-ly-kho-xang-dau",
+  "version": "1.0.0",
+  "description": "Phần mềm quản lý kho xăng dầu & DMN - 1 người dùng",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}
