@@ -269,6 +269,42 @@ button.btn-sm { padding: 5px 10px; font-size: 12px; }
   overflow-y: auto;
 }
 
+.vline-card {
+  border: 1px solid #cbd9df;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+  background: #f9fbfc;
+}
+.vline-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-weight: 600;
+  color: #103c45;
+}
+.print-sheet {
+  font-family: "Times New Roman", serif;
+  color: #000;
+  background: #fff;
+  padding: 12px;
+}
+.print-sheet table th, .print-sheet table td {
+  border: 1px solid #333;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: normal;
+}
+.print-sheet table th { background: #f1f5f9; color: #000; }
+
+@media print {
+  .sidebar, .topbar, .toast, .modal-head, .no-print { display: none !important; }
+  .layout { display: block; }
+  .modal-backdrop { position: static; background: none; padding: 0; }
+  .modal-box { box-shadow: none; max-height: none; width: 100%; }
+}
+
 @media (max-width: 820px) {
   .layout { grid-template-columns: 1fr; }
   #nav { flex-direction: row; overflow-x: auto; }

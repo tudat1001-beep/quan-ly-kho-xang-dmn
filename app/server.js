@@ -271,6 +271,14 @@ async function handleApi(req, res, urlObj) {
     return json(res, 200, { ok: true });
   }
 
+  if (method === 'PUT' && pathname.startsWith('/api/dmn-lots/')) {
+    const id = Number(pathname.split('/').pop());
+    const b = await readBody(req);
+    db.prepare('UPDATE dmn_lots SET is_reserve = ?, exp_date = ?, location = ?, spec = ? WHERE id = ?')
+      .run(b.is_reserve ? 1 : 0, b.exp_date || '', b.location || '', b.spec || '', id);
+    return json(res, 200, { ok: true });
+  }
+
   if (method === 'PUT' && pathname.startsWith('/api/norms/')) {
     const id = Number(pathname.split('/').pop());
     const b = await readBody(req);
@@ -309,6 +317,131 @@ async function handleApi(req, res, urlObj) {
       }
       db.exec('COMMIT');
       return json(res, 201, { id: orderId });
+    } catch (e) {
+      db.exec('ROLLBACK');
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  // Multi-trip deliveries for an order
+  if (method === 'GET' && pathname.match(/^\/api\/orders\/\d+\/deliveries$/)) {
+    const orderId = Number(pathname.split('/')[3]);
+    const rows = db.prepare(`
+      SELECT d.*, i.name AS item_name, i.unit, i.group_type, t.name AS tank_name
+      FROM order_deliveries d
+      JOIN items i ON i.id = d.item_id
+      LEFT JOIN tanks t ON t.id = d.tank_id
+      WHERE d.order_id = ?
+      ORDER BY d.delivery_date, d.id
+    `).all(orderId);
+    return json(res, 200, rows);
+  }
+
+  if (method === 'POST' && pathname.match(/^\/api\/orders\/\d+\/deliveries$/)) {
+    const orderId = Number(pathname.split('/')[3]);
+    const b = await readBody(req);
+    const item = db.prepare('SELECT * FROM items WHERE id=?').get(b.item_id);
+    if (!item) return json(res, 400, { error: 'Thiếu mặt hàng' });
+    const qtyActual = Number(b.qty_actual) || 0;
+    const vcf = item.group_type === 'FUEL' ? (Number(b.vcf) || 1) : 1;
+    const qty15 = Number(b.qty_15) || Number((qtyActual * vcf).toFixed(2));
+    if (qty15 <= 0) return json(res, 400, { error: 'Số lượng phải > 0' });
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const info = db.prepare(`
+        INSERT INTO order_deliveries (
+          order_id, delivery_date, vehicle_plate, driver_name, person_name, person_id_doc,
+          item_id, tank_id, lot_no, mfg_date, exp_date, spec, location,
+          qty_actual, temp_c, density_15, vcf, qty_15, note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        orderId, b.delivery_date || new Date().toISOString().slice(0, 10),
+        b.vehicle_plate || '', b.driver_name || '', b.person_name || '', b.person_id_doc || '',
+        item.id, b.tank_id || null, b.lot_no || '', b.mfg_date || '', b.exp_date || '', b.spec || 'Phuy / Thùng', b.location || 'Kho DMN',
+        qtyActual, Number(b.temp_c) || 28, Number(b.density_15) || 0.74, vcf, qty15, b.note || ''
+      );
+      if (b.vehicle_plate || b.person_name) {
+        const ord = db.prepare('SELECT order_no, partner_name FROM orders WHERE id=?').get(orderId);
+        db.prepare(`
+          INSERT INTO gate_logs (log_date, person_name, vehicle_plate, cccd, reason, time_in, guard_name, note)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          b.delivery_date || new Date().toISOString().slice(0, 10),
+          b.person_name || b.driver_name || '', b.vehicle_plate || '', b.person_id_doc || '',
+          `Chuyến nhập theo lệnh ${ord?.order_no || orderId}`, new Date().toTimeString().slice(0, 5), 'Trường', ord?.partner_name || ''
+        );
+      }
+      db.exec('COMMIT');
+      return json(res, 201, { id: Number(info.lastInsertRowid) });
+    } catch (e) {
+      db.exec('ROLLBACK');
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  if (method === 'POST' && pathname.match(/^\/api\/orders\/\d+\/consolidate$/)) {
+    const orderId = Number(pathname.split('/')[3]);
+    const b = await readBody(req);
+    const ord = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+    if (!ord) return json(res, 404, { error: 'Không tìm thấy lệnh' });
+    const trips = db.prepare('SELECT * FROM order_deliveries WHERE order_id = ? AND voucher_id IS NULL').all(orderId);
+    if (!trips.length) return json(res, 400, { error: 'Không có chuyến nhập nào chưa tổng hợp!' });
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const vDate = b.voucher_date || new Date().toISOString().slice(0, 10);
+      checkPeriodOpen(db, vDate);
+      const vNo = b.voucher_no || `PN-${ord.order_no}-${Date.now().toString().slice(-3)}`;
+      const plates = [...new Set(trips.map((t) => t.vehicle_plate).filter(Boolean))].join(', ');
+      const vInfo = db.prepare(`
+        INSERT INTO vouchers (
+          voucher_no, voucher_type, voucher_date, order_id, order_no, partner_id, partner_name,
+          export_nature, vehicle_plate, person_name, status, note
+        ) VALUES (?, 'NHAP', ?, ?, ?, ?, ?, 'Tổng hợp nhiều chuyến nhập theo lệnh', ?, ?, 'DA_GHI_SO', ?)
+      `).run(vNo, vDate, ord.id, ord.order_no, ord.partner_id, ord.partner_name, plates, b.person_name || 'Tổng hợp nhiều xe', b.note || `Tổng hợp ${trips.length} chuyến`);
+      const voucherId = Number(vInfo.lastInsertRowid);
+
+      // Group trips by item + tank/lot
+      for (const tr of trips) {
+        const item = db.prepare('SELECT * FROM items WHERE id=?').get(tr.item_id);
+        let lotId = null;
+        if (item.group_type === 'FUEL') {
+          if (!tr.tank_id) throw new Error(`Chuyến ngày ${tr.delivery_date} thiếu bể nhận.`);
+          const tank = db.prepare('SELECT * FROM tanks WHERE id=?').get(tr.tank_id);
+          if (tank.current_qty_l15 + tr.qty_15 > tank.safe_capacity_l) {
+            throw new Error(`${tank.name} vượt dung tích an toàn khi tổng hợp.`);
+          }
+          db.prepare('UPDATE tanks SET current_qty_l15 = current_qty_l15 + ?, item_id = ? WHERE id = ?').run(tr.qty_15, item.id, tank.id);
+          db.prepare('UPDATE items SET current_qty = current_qty + ? WHERE id = ?').run(tr.qty_15, item.id);
+          const updatedTank = db.prepare('SELECT current_qty_l15 FROM tanks WHERE id=?').get(tank.id);
+          db.prepare(`
+            INSERT INTO tank_logs (log_date, measurer, tank_id, item_id, description, temp_c, density_15, vcf, vtt, v15, book_v15, in_survey_l, in_tank_l, voucher_id)
+            VALUES (?, 'Trường', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(tr.delivery_date, tank.id, item.id, `Nhập chuyến ${tr.vehicle_plate || ''} (Phiếu ${vNo})`, tr.temp_c, tr.density_15, tr.vcf, tr.qty_actual, updatedTank.current_qty_l15, updatedTank.current_qty_l15, tr.qty_actual, tr.qty_15, voucherId);
+        } else {
+          const lotInfo = db.prepare(`
+            INSERT INTO dmn_lots (card_no, item_id, lot_no, mfg_date, exp_date, import_date, spec, quality, location, opening_qty, current_qty, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'Loại 1', ?, ?, ?, ?)
+          `).run(`TK-${Date.now().toString().slice(-4)}`, item.id, tr.lot_no || `LO-${tr.id}`, tr.mfg_date || '', tr.exp_date || '', tr.delivery_date, tr.spec || 'Phuy', tr.location || 'Kho DMN', tr.qty_15, tr.qty_15, `Tổng hợp phiếu ${vNo}`);
+          lotId = Number(lotInfo.lastInsertRowid);
+          db.prepare('UPDATE items SET current_qty = current_qty + ? WHERE id = ?').run(tr.qty_15, item.id);
+        }
+
+        const amount = Math.round(tr.qty_15 * item.price_in);
+        db.prepare(`
+          INSERT INTO voucher_lines (voucher_id, item_id, tank_id, dmn_lot_id, qty_actual, temp_c, density_15, vcf, qty_15, unit_price, amount, note)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(voucherId, item.id, tr.tank_id || null, lotId, tr.qty_actual, tr.temp_c, tr.density_15, tr.vcf, tr.qty_15, item.price_in, amount, `Chuyến ${tr.delivery_date} - ${tr.vehicle_plate || ''}`);
+
+        db.prepare('UPDATE order_items SET fulfilled_qty = fulfilled_qty + ? WHERE order_id = ? AND item_id = ?').run(tr.qty_15, ord.id, item.id);
+        db.prepare('UPDATE order_deliveries SET voucher_id = ? WHERE id = ?').run(voucherId, tr.id);
+      }
+
+      const rem = db.prepare('SELECT COUNT(*) AS c FROM order_items WHERE order_id = ? AND fulfilled_qty < planned_qty').get(ord.id).c;
+      if (rem === 0) db.prepare("UPDATE orders SET status = 'HOAN_THANH' WHERE id = ?").run(ord.id);
+      db.exec('COMMIT');
+      return json(res, 201, { id: voucherId, voucher_no: vNo, trip_count: trips.length });
     } catch (e) {
       db.exec('ROLLBACK');
       return json(res, 400, { error: e.message });
@@ -391,6 +524,13 @@ async function handleApi(req, res, urlObj) {
             db.prepare('UPDATE tanks SET current_qty_l15 = current_qty_l15 + ?, item_id = ? WHERE id = ?').run(qty15, item.id, tank.id);
             db.prepare('UPDATE items SET current_qty = current_qty + ? WHERE id = ?').run(qty15, item.id);
           } else {
+            if (tank.mode === 'Dự trữ') {
+              throw new Error(`${tank.name} đang ở chế độ DỰ TRỮ, không được phép xuất trực tiếp!`);
+            }
+            if (item.current_qty - qty15 < item.reserve_required) {
+              const allowed = Math.max(0, item.current_qty - item.reserve_required);
+              throw new Error(`${item.name} chỉ được phép xuất tối đa ${allowed.toLocaleString('vi-VN')} ${item.unit} (lượng dự trữ bắt buộc: ${item.reserve_required.toLocaleString('vi-VN')} ${item.unit}).`);
+            }
             if (tank.current_qty_l15 < qty15) {
               throw new Error(`${tank.name} không đủ tồn (hiện có ${tank.current_qty_l15.toLocaleString('vi-VN')} L).`);
             }
@@ -439,8 +579,16 @@ async function handleApi(req, res, urlObj) {
           } else {
             if (!lotId) throw new Error(`Vui lòng chọn Lô xuất cho ${item.name}.`);
             const lot = db.prepare('SELECT * FROM dmn_lots WHERE id=?').get(lotId);
-            if (!lot || lot.current_qty < qty15) {
-              throw new Error(`Lô ${lot?.lot_no || ''} không đủ tồn (còn ${lot?.current_qty || 0} Kg).`);
+            if (!lot) throw new Error('Không tìm thấy lô DMN.');
+            if (lot.is_reserve) {
+              throw new Error(`Lô ${lot.lot_no} là hàng DỰ TRỮ, không được phép xuất trực tiếp!`);
+            }
+            if (item.current_qty - qty15 < item.reserve_required) {
+              const allowed = Math.max(0, item.current_qty - item.reserve_required);
+              throw new Error(`${item.name} chỉ được xuất tối đa ${allowed.toLocaleString('vi-VN')} Kg (cần giữ dự trữ ${item.reserve_required.toLocaleString('vi-VN')} Kg).`);
+            }
+            if (lot.current_qty < qty15) {
+              throw new Error(`Lô ${lot.lot_no} không đủ tồn (còn ${lot.current_qty} Kg).`);
             }
             db.prepare('UPDATE dmn_lots SET current_qty = current_qty - ? WHERE id = ?').run(qty15, lotId);
             db.prepare('UPDATE items SET current_qty = current_qty - ? WHERE id = ?').run(qty15, item.id);
@@ -675,11 +823,20 @@ async function handleApi(req, res, urlObj) {
   if (method === 'GET' && pathname === '/api/reports/du-tru') {
     const rows = db.prepare(`
       SELECT i.id, i.code, i.name, i.unit, i.group_type, i.reserve_required, i.current_qty,
-             COALESCE((SELECT SUM(t.current_qty_l15) FROM tanks t WHERE t.item_id = i.id AND t.mode = 'Dự trữ'), 0) AS tank_reserve_qty
+             COALESCE((SELECT SUM(t.current_qty_l15) FROM tanks t WHERE t.item_id = i.id AND t.mode = 'Dự trữ'), 0) AS tank_reserve_qty,
+             COALESCE((SELECT SUM(l.current_qty) FROM dmn_lots l WHERE l.item_id = i.id AND l.is_reserve = 1), 0) AS dmn_reserve_qty
       FROM items i
       WHERE i.reserve_required > 0 OR i.group_type = 'FUEL'
+         OR EXISTS (SELECT 1 FROM dmn_lots l WHERE l.item_id = i.id AND l.is_reserve = 1)
       ORDER BY i.stt, i.id
-    `).all();
+    `).all().map((r) => {
+      const reserveHeld = r.group_type === 'FUEL' ? Math.max(r.reserve_required, r.tank_reserve_qty) : Math.max(r.reserve_required, r.dmn_reserve_qty);
+      return {
+        ...r,
+        reserve_held: reserveHeld,
+        allowed_export: Math.max(0, Number((r.current_qty - reserveHeld).toFixed(2))),
+      };
+    });
     return json(res, 200, rows);
   }
 

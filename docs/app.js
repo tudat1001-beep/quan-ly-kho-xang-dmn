@@ -1,17 +1,17 @@
 const NAV_ITEMS = [
-  { id: 'overview', label: '1. Tổng quan', desc: 'Tồn kho xăng dầu, DMN, tình trạng 32 bể chứa và 3 trụ bơm.' },
-  { id: 'orders', label: '2. Phiếu / Lệnh trên', desc: 'Tiếp nhận lệnh nhập và lệnh cấp phát từ cấp trên.' },
-  { id: 'inbound', label: '3. Nhập kho', desc: 'Danh sách phiếu nhập và nhập xăng dầu / DMN theo lô.' },
-  { id: 'outbound', label: '4. Xuất kho', desc: 'Danh sách phiếu xuất và cấp phát qua trụ bơm / lô DMN.' },
-  { id: 'tanks', label: '5. Bể chứa (32 bể)', desc: 'Theo dõi tồn bể, đo bể (BE CHUA A 3) và chuyển bể.' },
+  { id: 'overview', label: '1. Tổng quan', desc: 'Tồn kho xăng dầu, DMN, lượng dự trữ, 32 bể chứa và 3 trụ bơm.' },
+  { id: 'orders', label: '2. Phiếu / Lệnh trên', desc: 'Lệnh nhập nhiều chuyến xe (tổng hợp 1 phiếu) và lệnh cấp phát.' },
+  { id: 'inbound', label: '3. Nhập kho', desc: 'Phiếu nhập một hoặc nhiều mặt hàng xăng dầu / DMN theo lô.' },
+  { id: 'outbound', label: '4. Xuất kho', desc: 'Phiếu xuất một hoặc nhiều mặt hàng (khóa lượng dự trữ).' },
+  { id: 'tanks', label: '5. Bể chứa (32 bể)', desc: 'Theo dõi tồn bể, đo bể (BE CHUA A 3) và dồn dịch / chuyển bể.' },
   { id: 'pumps', label: '6. Trụ bơm (3 trụ)', desc: 'Theo dõi công tơ, bể nguồn và lịch hiệu chuẩn 3 trụ bơm.' },
-  { id: 'dmn', label: '7. Kho DMN (Thẻ kho)', desc: 'Quản lý dầu mỡ nhờn theo số lô, ngày sản xuất, hạn dùng và vị trí.' },
+  { id: 'dmn', label: '7. Kho DMN (Thẻ kho)', desc: 'Quản lý DMN theo số lô, NSX, hạn dùng và chế độ Dự trữ.' },
   { id: 'gate', label: '8. Xe & Ra vào kho', desc: 'Sổ đăng ký phương tiện, người ra/vào cổng kho.' },
   { id: 'maintenance', label: '9. Bảo quản', desc: 'Nhật ký kiểm tra chất lượng, bảo dưỡng bể, trụ và DMN.' },
   { id: 'inventory', label: '10. Kiểm kê tháng', desc: 'Đo kiểm cuối tháng, đối chiếu tồn sổ sách (KK 26) và khóa sổ kỳ.' },
   { id: 'loss', label: '11. Hao hụt tháng', desc: 'Phân tích hao hụt theo định mức Phụ lục 1B (BAO CAO HH).' },
-  { id: 'reports', label: '12. Sổ sách & Báo cáo', desc: 'Xem trực tiếp và xuất Excel các loại sổ sách & báo cáo NCC/Công ty.' },
-  { id: 'settings', label: '13. Cài đặt & Sao lưu', desc: 'Định mức hao hụt, đối tác, mở khóa kỳ và sao lưu/phục hồi.' },
+  { id: 'reports', label: '12. Sổ sách & Báo cáo', desc: 'Xem trực tiếp, in chuẩn mẫu và xuất Excel đủ 6 loại sổ.' },
+  { id: 'settings', label: '13. Cài đặt & Sao lưu', desc: 'Định mức dự trữ, đối tác, mở khóa kỳ và sao lưu/phục hồi.' },
 ];
 
 const IS_STATIC_DEMO = location.hostname.endsWith('github.io') || location.protocol === 'file:';
@@ -21,12 +21,12 @@ let state = {
   subReportTab: 'partner',
   master: null,
   dashboard: null,
+  voucherLineSeq: 0,
 };
 
 const fmt = (n) => Number(n || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-// Phân tách hàng nghìn kiểu Việt Nam (dấu chấm ngăn nghìn, dấu phẩy thập phân)
 function formatNumStr(val) {
   if (val === null || val === undefined || val === '') return '';
   let s = String(val).replace(/[^\d,]/g, '');
@@ -60,7 +60,7 @@ window.onNumInput = (el) => {
 };
 
 function numInputHtml(attrs, val) {
-  return `<input type="text" inputmode="decimal" ${attrs} value="${fmtInput(val)}" oninput="onNumInput(this);${attrs.includes('oninput=') ? '' : ''}" />`;
+  return `<input type="text" inputmode="decimal" ${attrs} value="${fmtInput(val)}" oninput="onNumInput(this)" />`;
 }
 
 function openModal(title, html) {
@@ -83,9 +83,9 @@ function showToast(msg, isError = false) {
 }
 
 // ============================================================
-// STATIC DEMO STORAGE ENGINE (dùng khi chạy trên GitHub Pages)
+// STATIC DEMO STORAGE ENGINE (GitHub Pages)
 // ============================================================
-const DEMO_KEY = 'kho_xang_dau_demo_v1';
+const DEMO_KEY = 'kho_xang_dau_demo_v2';
 async function getDemoDb() {
   const raw = localStorage.getItem(DEMO_KEY);
   if (raw) return JSON.parse(raw);
@@ -94,6 +94,7 @@ async function getDemoDb() {
   const db = {
     ...base,
     orders: [],
+    order_deliveries: [],
     vouchers: [],
     tank_logs: [],
     gate_logs: [],
@@ -148,6 +149,61 @@ async function demoApi(url, opts = {}) {
     saveDemoDb(db);
     return { id: order.id };
   }
+  if (method === 'GET' && path.match(/^\/api\/orders\/\d+\/deliveries$/)) {
+    const oid = Number(path.split('/')[3]);
+    return (db.order_deliveries || []).filter((d) => d.order_id === oid);
+  }
+  if (method === 'POST' && path.match(/^\/api\/orders\/\d+\/deliveries$/)) {
+    const oid = Number(path.split('/')[3]);
+    const it = db.items.find((x) => x.id === Number(body.item_id));
+    const t = db.tanks.find((x) => x.id === Number(body.tank_id));
+    const del = { id: Date.now(), order_id: oid, ...body, item_name: it.name, unit: it.unit, tank_name: t?.name || '', voucher_id: null };
+    db.order_deliveries = db.order_deliveries || [];
+    db.order_deliveries.push(del);
+    if (body.vehicle_plate) {
+      db.gate_logs.unshift({
+        id: Date.now() + 1, log_date: body.delivery_date, person_name: body.person_name || body.driver_name || '',
+        vehicle_plate: body.vehicle_plate, cccd: '', reason: `Chuyến nhập lệnh #${oid}`,
+        time_in: new Date().toTimeString().slice(0, 5), time_out: '', guard_name: 'Trường',
+      });
+    }
+    saveDemoDb(db);
+    return { id: del.id };
+  }
+  if (method === 'POST' && path.match(/^\/api\/orders\/\d+\/consolidate$/)) {
+    const oid = Number(path.split('/')[3]);
+    const ord = db.orders.find((o) => o.id === oid);
+    const trips = (db.order_deliveries || []).filter((d) => d.order_id === oid && !d.voucher_id);
+    if (!trips.length) throw new Error('Không có chuyến nhập nào chưa tổng hợp!');
+    const vNo = body.voucher_no || `PN-${ord.order_no}`;
+    const vDate = body.voucher_date || todayStr();
+    const lines = trips.map((tr) => {
+      const it = db.items.find((x) => x.id === tr.item_id);
+      if (it.group_type === 'FUEL') {
+        const tank = db.tanks.find((t) => t.id === tr.tank_id);
+        tank.current_qty_l15 += tr.qty_15;
+        it.current_qty += tr.qty_15;
+      } else {
+        db.dmn_lots.unshift({
+          id: Date.now() + Math.random(), card_no: `TK-${db.dmn_lots.length + 1}`,
+          item_id: it.id, item_name: it.name, lot_no: tr.lot_no || `LO-${tr.id}`,
+          mfg_date: tr.mfg_date, exp_date: tr.exp_date, import_date: tr.delivery_date,
+          spec: tr.spec || 'Phuy', location: tr.location || 'Kho DMN',
+          opening_qty: tr.qty_15, current_qty: tr.qty_15, is_reserve: 0,
+        });
+        it.current_qty += tr.qty_15;
+      }
+      const oi = ord.items.find((x) => x.item_id === it.id);
+      if (oi) oi.fulfilled_qty += tr.qty_15;
+      return { item_id: it.id, item_code: it.code, item_name: it.name, unit: it.unit, qty_actual: tr.qty_actual, temp_c: tr.temp_c, density_15: tr.density_15, vcf: tr.vcf, qty_15: tr.qty_15, unit_price: it.price_in, amount: Math.round(tr.qty_15 * it.price_in) };
+    });
+    if (ord.items.every((x) => x.fulfilled_qty >= x.planned_qty)) ord.status = 'HOAN_THANH';
+    const v = { id: Date.now(), voucher_no: vNo, voucher_type: 'NHAP', voucher_date: vDate, order_id: oid, order_no: ord.order_no, partner_name: ord.partner_name, vehicle_plate: trips.map((t) => t.vehicle_plate).filter(Boolean).join(', '), person_name: body.person_name || 'Tổng hợp nhiều xe', lines };
+    db.vouchers.unshift(v);
+    trips.forEach((tr) => { tr.voucher_id = v.id; });
+    saveDemoDb(db);
+    return { id: v.id, voucher_no: vNo, trip_count: trips.length };
+  }
   if (method === 'GET' && path === '/api/vouchers') return db.vouchers;
   if (method === 'POST' && path === '/api/vouchers') {
     const period = String(body.voucher_date).slice(0, 7);
@@ -164,6 +220,8 @@ async function demoApi(url, opts = {}) {
           tank.item_id = item.id; tank.item_name = item.name;
           item.current_qty += qty15;
         } else {
+          if (tank.mode === 'Dự trữ') throw new Error(`${tank.name} là bể DỰ TRỮ, không được phép xuất trực tiếp!`);
+          if (item.current_qty - qty15 < (item.reserve_required || 0)) throw new Error(`${item.name} vượt quá lượng được phép xuất (phải giữ dự trữ ${fmt(item.reserve_required)} ${item.unit}).`);
           if (tank.current_qty_l15 < qty15) throw new Error(`${tank.name} không đủ tồn.`);
           if (l.pump_id) {
             const pump = db.pumps.find((x) => x.id === l.pump_id);
@@ -174,28 +232,31 @@ async function demoApi(url, opts = {}) {
           item.current_qty -= qty15;
         }
         db.tank_logs.unshift({
-          id: Date.now(), log_date: body.voucher_date, tank_name: tank.name, item_name: item.name,
+          id: Date.now() + Math.random(), log_date: body.voucher_date, tank_name: tank.name, item_name: item.name,
           description: `${body.voucher_type === 'NHAP' ? 'Nhập' : 'Xuất'} ${body.voucher_no}`,
           temp_c: l.temp_c, vcf: l.vcf, vtt: l.qty_actual, v15: tank.current_qty_l15, book_v15: tank.current_qty_l15,
         });
       } else {
         if (body.voucher_type === 'NHAP') {
           db.dmn_lots.unshift({
-            id: Date.now(), card_no: `TK-${String(db.dmn_lots.length + 1).padStart(3, '0')}`,
+            id: Date.now() + Math.random(), card_no: `TK-${String(db.dmn_lots.length + 1).padStart(3, '0')}`,
             item_id: item.id, item_name: item.name, lot_no: l.lot_no, mfg_date: l.mfg_date,
             exp_date: l.exp_date, import_date: body.voucher_date, spec: l.spec, location: l.location,
-            opening_qty: qty15, current_qty: qty15,
+            opening_qty: qty15, current_qty: qty15, is_reserve: l.is_reserve ? 1 : 0,
           });
           item.current_qty += qty15;
         } else {
           const lot = db.dmn_lots.find((x) => x.id === l.dmn_lot_id);
-          if (!lot || lot.current_qty < qty15) throw new Error('Lô DMN không đủ tồn.');
+          if (!lot) throw new Error('Chưa chọn lô DMN.');
+          if (lot.is_reserve) throw new Error(`Lô ${lot.lot_no} là hàng DỰ TRỮ, không được phép xuất!`);
+          if (item.current_qty - qty15 < (item.reserve_required || 0)) throw new Error(`${item.name} vượt quá lượng được phép xuất!`);
+          if (lot.current_qty < qty15) throw new Error('Lô DMN không đủ tồn.');
           lot.current_qty -= qty15;
           item.current_qty -= qty15;
         }
       }
       const price = body.voucher_type === 'NHAP' ? item.price_in : item.price_out;
-      return { ...l, item_name: item.name, unit: item.unit, amount: Math.round(qty15 * price) };
+      return { ...l, item_code: item.code, item_name: item.name, unit: item.unit, unit_price: price, amount: Math.round(qty15 * price) };
     });
     const ord = body.order_id ? db.orders.find((o) => o.id === body.order_id) : null;
     if (ord) {
@@ -217,6 +278,27 @@ async function demoApi(url, opts = {}) {
     }
     saveDemoDb(db);
     return { id: v.id };
+  }
+  if (method === 'PUT' && path.startsWith('/api/dmn-lots/')) {
+    const id = Number(path.split('/').pop());
+    const lot = db.dmn_lots.find((x) => x.id === id);
+    if (lot) Object.assign(lot, body);
+    saveDemoDb(db);
+    return { ok: true };
+  }
+  if (method === 'PUT' && path.startsWith('/api/tanks/')) {
+    const id = Number(path.split('/').pop());
+    const t = db.tanks.find((x) => x.id === id);
+    if (t) Object.assign(t, body);
+    saveDemoDb(db);
+    return { ok: true };
+  }
+  if (method === 'PUT' && path.startsWith('/api/items/')) {
+    const id = Number(path.split('/').pop());
+    const it = db.items.find((x) => x.id === id);
+    if (it) Object.assign(it, body);
+    saveDemoDb(db);
+    return { ok: true };
   }
   if (method === 'GET' && path === '/api/tank-logs') return db.tank_logs;
   if (method === 'POST' && path === '/api/tank-logs') {
@@ -308,10 +390,12 @@ async function demoApi(url, opts = {}) {
     return rows;
   }
   if (method === 'GET' && path === '/api/reports/du-tru') {
-    return db.items.filter((i) => i.reserve_required > 0 || i.group_type === 'FUEL').map((i) => ({
-      ...i,
-      tank_reserve_qty: db.tanks.filter((t) => t.item_id === i.id && t.mode === 'Dự trữ').reduce((s, t) => s + t.current_qty_l15, 0),
-    }));
+    return db.items.filter((i) => i.reserve_required > 0 || i.group_type === 'FUEL' || db.dmn_lots.some((l) => l.item_id === i.id && l.is_reserve)).map((i) => {
+      const tankRes = db.tanks.filter((t) => t.item_id === i.id && t.mode === 'Dự trữ').reduce((s, t) => s + t.current_qty_l15, 0);
+      const dmnRes = db.dmn_lots.filter((l) => l.item_id === i.id && l.is_reserve).reduce((s, l) => s + l.current_qty, 0);
+      const held = i.group_type === 'FUEL' ? Math.max(i.reserve_required || 0, tankRes) : Math.max(i.reserve_required || 0, dmnRes);
+      return { ...i, tank_reserve_qty: tankRes, dmn_reserve_qty: dmnRes, reserve_held: held, allowed_export: Math.max(0, i.current_qty - held) };
+    });
   }
   if (method === 'GET' && path === '/api/reports/nxt') {
     const period = u.searchParams.get('period') || '2026-01';
@@ -385,7 +469,7 @@ async function api(url, opts = {}) {
 
 function exportLink(href, label = 'Xuất Excel', cls = 'btn btn-sec') {
   if (IS_STATIC_DEMO) {
-    return `<button class="${cls}" onclick="showToast('Bản Demo trên GitHub hỗ trợ xem trực tiếp; bản cài tại kho hỗ trợ xuất file .xlsx chuẩn mẫu!')">${label}</button>`;
+    return `<button class="${cls}" onclick="showToast('Bản Demo trên GitHub hỗ trợ xem & in trực tiếp; bản cài tại kho xuất file .xlsx chuẩn mẫu!')">${label}</button>`;
   }
   return `<a class="${cls}" href="${href}">${label}</a>`;
 }
@@ -443,13 +527,14 @@ async function renderTab(id, el) {
 async function renderOverview(el) {
   const d = await api('/api/dashboard');
   state.dashboard = d;
+  const reserveFuel = d.tanks.filter((t) => t.mode === 'Dự trữ').reduce((s, t) => s + t.current_qty_l15, 0);
   document.getElementById('topbarActions').innerHTML = `
     <button class="btn" onclick="openVoucherModal('NHAP')">+ Nhập kho</button>
     <button class="btn btn-sec" onclick="openVoucherModal('XUAT')">- Xuất kho</button>
   `;
   const kpis = `
     <div class="grid">
-      <div class="card kpi"><small>Tồn xăng dầu (15°C)</small><strong>${fmt(d.fuelTotal)} L</strong></div>
+      <div class="card kpi"><small>Tồn xăng dầu (15°C)</small><strong>${fmt(d.fuelTotal)} L</strong><small class="muted">Dự trữ khóa xuất: ${fmt(reserveFuel)} L</small></div>
       <div class="card kpi"><small>Tồn dầu mỡ nhờn</small><strong>${fmt(d.dmnTotal)} Kg</strong></div>
       <div class="card kpi"><small>Nhập kỳ ${d.period}</small><strong>${fmt(d.monthIn)} L</strong></div>
       <div class="card kpi"><small>Xuất kỳ ${d.period}</small><strong>${fmt(d.monthOut)} L</strong></div>
@@ -504,7 +589,7 @@ async function renderOverview(el) {
       <h3>Chứng từ gần đây</h3>
       <div class="scroll">
         <table>
-          <thead><tr><th>Ngày</th><th>Loại</th><th>Số phiếu</th><th>Đối tác</th><th>Số xe</th><th>Lệnh</th><th>Xuất Excel</th></tr></thead>
+          <thead><tr><th>Ngày</th><th>Loại</th><th>Số phiếu</th><th>Đối tác</th><th>Số xe</th><th>Lệnh</th><th>In / Excel</th></tr></thead>
           <tbody>
             ${d.recentVouchers.length ? d.recentVouchers.map((v) => `
               <tr>
@@ -514,7 +599,10 @@ async function renderOverview(el) {
                 <td>${v.partner_name || '-'}</td>
                 <td>${v.vehicle_plate || '-'}</td>
                 <td>${v.order_no || '-'}</td>
-                <td>${exportLink(`/api/export/phieu/${v.id}`, 'Tải Phiếu', 'btn btn-sec btn-sm')}</td>
+                <td style="display:flex;gap:6px">
+                  <button class="btn btn-sec btn-sm" onclick="previewVoucher(${v.id})">Xem/In</button>
+                  ${exportLink(`/api/export/phieu/${v.id}`, 'Excel', 'btn btn-sec btn-sm')}
+                </td>
               </tr>
             `).join('') : '<tr><td colspan="7" class="muted">Chưa có chứng từ phát sinh.</td></tr>'}
           </tbody>
@@ -526,32 +614,38 @@ async function renderOverview(el) {
   el.innerHTML = kpis + pumpsHtml + tanksHtml + recentHtml;
 }
 
-// 2. PHIẾU / LỆNH TRÊN
+// 2. PHIẾU / LỆNH TRÊN (HỖ TRỢ NHIỀU CHUYẾN XE -> 1 PHIẾU NHẬP CHUNG)
 async function renderOrders(el) {
   const orders = await api('/api/orders');
   document.getElementById('topbarActions').innerHTML = `<button class="btn" onclick="openOrderModal()">+ Tạo Lệnh mới</button>`;
 
   el.innerHTML = `
+    <div class="notice">
+      <b>Quy trình Lệnh nhập nhiều chuyến:</b> Khi lệnh trên cấp số lượng lớn phải nhập nhiều chuyến xe, nhiều ngày → bấm <b>+ Ghi chuyến nhập</b> cho từng xe về kho; khi xong bấm <b>Tổng hợp → 1 Phiếu Nhập</b> để xuất 1 phiếu nhập chung cho cả lệnh.
+    </div>
     <div class="card">
       <h3>Danh sách Lệnh của trên (${orders.length})</h3>
       <div class="scroll">
         <table>
-          <thead><tr><th>Số lệnh</th><th>Loại</th><th>Ngày</th><th>Hạn</th><th>Đối tác</th><th>Chi tiết hàng (Đã TH / Kế hoạch)</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <thead><tr><th>Số lệnh</th><th>Loại</th><th>Ngày</th><th>Đối tác</th><th>Chi tiết hàng (Đã TH / Kế hoạch)</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
           <tbody>
             ${orders.length ? orders.map((o) => `
               <tr>
                 <td><b>${o.order_no}</b></td>
                 <td><span class="badge ${o.order_type === 'XUAT' ? 'warn' : ''}">${o.order_type}</span></td>
                 <td>${o.order_date}</td>
-                <td>${o.valid_until || '-'}</td>
                 <td>${o.partner_name || '-'}</td>
                 <td>${o.items.map((i) => `${i.item_name}: <b>${fmt(i.fulfilled_qty)}</b>/${fmt(i.planned_qty)} ${i.unit}`).join('<br>')}</td>
                 <td><span class="badge ${o.status === 'HOAN_THANH' ? '' : 'warn'}">${o.status}</span></td>
-                <td>
-                  ${o.status === 'DANG_THUC_HIEN' ? `<button class="btn btn-sm" onclick="openVoucherModal('${o.order_type}', ${o.id})">Thực hiện</button>` : ''}
+                <td style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${o.order_type === 'NHAP' && o.status === 'DANG_THUC_HIEN' ? `
+                    <button class="btn btn-sm" onclick="openTripModal(${o.id}, '${o.order_no}')">+ Ghi chuyến xe</button>
+                    <button class="btn btn-sec btn-sm" onclick="openConsolidateModal(${o.id}, '${o.order_no}')">Tổng hợp → 1 Phiếu Nhập</button>
+                  ` : ''}
+                  ${o.status === 'DANG_THUC_HIEN' ? `<button class="btn btn-sec btn-sm" onclick="openVoucherModal('${o.order_type}', ${o.id})">Lập phiếu ngay</button>` : ''}
                 </td>
               </tr>
-            `).join('') : '<tr><td colspan="8" class="muted">Chưa có lệnh nào. Bấm "+ Tạo Lệnh mới" để thêm.</td></tr>'}
+            `).join('') : '<tr><td colspan="7" class="muted">Chưa có lệnh nào. Bấm "+ Tạo Lệnh mới" để thêm.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -564,7 +658,7 @@ window.openOrderModal = () => {
   openModal('Tạo Lệnh Nhập / Cấp phát mới', `
     <form id="orderForm" class="form-grid">
       <div><label>Số lệnh *</label><input name="order_no" required placeholder="VD: L-01/2026" /></div>
-      <div><label>Loại lệnh</label><select name="order_type"><option value="XUAT">Lệnh Xuất (Cấp phát)</option><option value="NHAP">Lệnh Nhập</option></select></div>
+      <div><label>Loại lệnh</label><select name="order_type"><option value="NHAP">Lệnh Nhập (có thể nhiều chuyến)</option><option value="XUAT">Lệnh Xuất (Cấp phát)</option></select></div>
       <div><label>Ngày lệnh</label><input type="date" name="order_date" value="${todayStr()}" /></div>
       <div><label>Có giá trị đến</label><input type="date" name="valid_until" /></div>
       <div><label>Đối tác (NCC / Đơn vị nhận)</label>
@@ -576,7 +670,7 @@ window.openOrderModal = () => {
       <div><label>Mặt hàng</label>
         <select name="item_id">${m.items.map((i) => `<option value="${i.id}">${i.name} (${i.unit})</option>`).join('')}</select>
       </div>
-      <div><label>Số lượng theo lệnh</label>${numInputHtml('name="planned_qty" required', 5000)}</div>
+      <div><label>Số lượng theo lệnh</label>${numInputHtml('name="planned_qty" required', 50000)}</div>
       <div><label>Ghi chú</label><input name="note" placeholder="Ghi chú lệnh..." /></div>
     </form>
     <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
@@ -607,7 +701,107 @@ window.submitOrder = async () => {
   } catch (e) { showToast(e.message, true); }
 };
 
-// 3 & 4. NHẬP KHO / XUẤT KHO (DANH SÁCH + POPUP)
+window.openTripModal = (orderId, orderNo) => {
+  const m = state.master;
+  openModal(`Ghi chuyến xe nhập cho Lệnh ${orderNo}`, `
+    <form id="tripForm" class="form-grid">
+      <div><label>Ngày xe về *</label><input type="date" name="delivery_date" value="${todayStr()}" required /></div>
+      <div><label>Biển số xe *</label><input name="vehicle_plate" required placeholder="VD: 37C-123.45" /></div>
+      <div><label>Lái xe / Người giao</label><input name="person_name" /></div>
+      <div><label>Mặt hàng *</label>
+        <select name="item_id" id="tripItemId" onchange="onTripItemChange()">
+          ${m.items.map((i) => `<option value="${i.id}" data-group="${i.group_type}">${i.name} (${i.unit})</option>`).join('')}
+        </select>
+      </div>
+      <div id="tripFuelTank"><label>Bể nhận *</label>
+        <select name="tank_id">
+          ${m.tanks.map((t) => `<option value="${t.id}">${t.name} (${t.item_name || 'Trống'} · Còn trống: ${fmt(t.safe_capacity_l - t.current_qty_l15)} L)</option>`).join('')}
+        </select>
+      </div>
+      <div><label>SL thực tế (Lít TT / Kg) *</label>${numInputHtml('name="qty_actual" id="tripQtyActual"', 12000)}</div>
+      <div><label>Nhiệt độ (°C)</label><input type="number" step="0.1" name="temp_c" value="28" /></div>
+      <div><label>Hệ số VCF</label><input type="number" step="0.0001" name="vcf" id="tripVcf" value="0.984" /></div>
+      <div><label>SL quy đổi 15°C / Kg *</label>${numInputHtml('name="qty_15" id="tripQty15"', 11808)}</div>
+      <div><label>Số lô (nếu DMN)</label><input name="lot_no" placeholder="Số lô DMN" /></div>
+    </form>
+    <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-sec" onclick="closeModal()">Hủy</button>
+      <button class="btn" onclick="submitTrip(${orderId})">Lưu chuyến nhập</button>
+    </div>
+  `);
+};
+
+window.submitTrip = async (orderId) => {
+  const fd = new FormData(document.getElementById('tripForm'));
+  try {
+    await api(`/api/orders/${orderId}/deliveries`, {
+      method: 'POST',
+      body: JSON.stringify({
+        delivery_date: fd.get('delivery_date'),
+        vehicle_plate: fd.get('vehicle_plate'),
+        person_name: fd.get('person_name'),
+        item_id: Number(fd.get('item_id')),
+        tank_id: Number(fd.get('tank_id')) || null,
+        qty_actual: parseNum(fd.get('qty_actual')),
+        temp_c: Number(fd.get('temp_c') || 28),
+        vcf: Number(fd.get('vcf') || 1),
+        qty_15: parseNum(fd.get('qty_15')),
+        lot_no: fd.get('lot_no'),
+      }),
+    });
+    closeModal();
+    showToast('Đã ghi nhận chuyến xe nhập & tự động ghi sổ cổng!');
+    switchTab('orders');
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.openConsolidateModal = async (orderId, orderNo) => {
+  const trips = await api(`/api/orders/${orderId}/deliveries`);
+  const pending = trips.filter((t) => !t.voucher_id);
+  const total15 = pending.reduce((s, t) => s + Number(t.qty_15 || 0), 0);
+
+  openModal(`Tổng hợp chuyến nhập → 1 Phiếu Nhập chung (${orderNo})`, `
+    <div class="notice">${pending.length ? `Có <b>${pending.length} chuyến xe</b> chưa lập phiếu nhập chung (Tổng: <b>${fmt(total15)}</b>).` : 'Chưa có chuyến nào chờ tổng hợp.'}</div>
+    <div class="scroll" style="margin-bottom:12px">
+      <table>
+        <thead><tr><th>Ngày</th><th>Biển số xe</th><th>Mặt hàng</th><th>Bể nhận</th><th>SL TT</th><th>SL 15°C / Kg</th></tr></thead>
+        <tbody>
+          ${pending.map((t) => `<tr><td>${t.delivery_date}</td><td><b>${t.vehicle_plate}</b></td><td>${t.item_name}</td><td>${t.tank_name || t.lot_no || '-'}</td><td>${fmt(t.qty_actual)}</td><td><b>${fmt(t.qty_15)} ${t.unit}</b></td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    ${pending.length ? `
+      <div class="form-grid">
+        <div><label>Số Phiếu Nhập chung *</label><input id="conVNo" value="PN-${orderNo}-${new Date().toISOString().slice(5,10).replace('-','')}" /></div>
+        <div><label>Ngày viết phiếu *</label><input type="date" id="conVDate" value="${todayStr()}" /></div>
+        <div><label>Người đại diện giao</label><input id="conPerson" value="Tổng hợp nhiều xe" /></div>
+      </div>
+      <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-sec" onclick="closeModal()">Đóng</button>
+        <button class="btn" onclick="submitConsolidate(${orderId})">Tổng hợp & Viết 1 Phiếu Nhập</button>
+      </div>
+    ` : '<div style="text-align:right"><button class="btn btn-sec" onclick="closeModal()">Đóng</button></div>'}
+  `);
+};
+
+window.submitConsolidate = async (orderId) => {
+  try {
+    const res = await api(`/api/orders/${orderId}/consolidate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        voucher_no: document.getElementById('conVNo').value,
+        voucher_date: document.getElementById('conVDate').value,
+        person_name: document.getElementById('conPerson').value,
+      }),
+    });
+    closeModal();
+    await loadMaster();
+    showToast(`Đã tổng hợp ${res.trip_count} chuyến thành Phiếu Nhập ${res.voucher_no}!`);
+    switchTab('inbound');
+  } catch (e) { showToast(e.message, true); }
+};
+
+// 3 & 4. NHẬP KHO / XUẤT KHO (NHIỀU MẶT HÀNG + XEM/IN CHUẨN MẪU)
 async function renderVoucherList(el, type) {
   const isOut = type === 'XUAT';
   const vouchers = (await api('/api/vouchers')).filter((v) => v.voucher_type === type);
@@ -621,7 +815,7 @@ async function renderVoucherList(el, type) {
       <h3>Danh sách Phiếu ${isOut ? 'Xuất kho' : 'Nhập kho'} (${vouchers.length})</h3>
       <div class="scroll">
         <table>
-          <thead><tr><th>Số phiếu</th><th>Ngày</th><th>Theo Lệnh</th><th>${isOut ? 'Đơn vị nhận' : 'Nhà cung cấp'}</th><th>Số xe</th><th>Mặt hàng</th><th>SL thực tế</th><th>SL 15°C / Kg</th><th>Xuất Excel</th></tr></thead>
+          <thead><tr><th>Số phiếu</th><th>Ngày</th><th>Lệnh</th><th>${isOut ? 'Đơn vị nhận' : 'Nhà cung cấp'}</th><th>Số xe</th><th>Các mặt hàng</th><th>SL 15°C / Kg</th><th>Xem / In / Excel</th></tr></thead>
           <tbody>
             ${vouchers.length ? vouchers.map((v) => `
               <tr>
@@ -631,11 +825,13 @@ async function renderVoucherList(el, type) {
                 <td>${v.partner_name || '-'}</td>
                 <td>${v.vehicle_plate || '-'}</td>
                 <td>${v.lines.map((l) => l.item_name).join('<br>')}</td>
-                <td>${v.lines.map((l) => fmt(l.qty_actual)).join('<br>')}</td>
                 <td><b>${v.lines.map((l) => `${fmt(l.qty_15)} ${l.unit}`).join('<br>')}</b></td>
-                <td>${exportLink(`/api/export/phieu/${v.id}`, 'Tải Phiếu', 'btn btn-sec btn-sm')}</td>
+                <td style="display:flex;gap:6px">
+                  <button class="btn btn-sec btn-sm" onclick="previewVoucher(${v.id})">Xem/In Mẫu</button>
+                  ${exportLink(`/api/export/phieu/${v.id}`, 'Excel', 'btn btn-sec btn-sm')}
+                </td>
               </tr>
-            `).join('') : `<tr><td colspan="9" class="muted">Chưa có phiếu ${isOut ? 'xuất' : 'nhập'} nào. Bấm nút phía trên để lập phiếu.</td></tr>`}
+            `).join('') : `<tr><td colspan="8" class="muted">Chưa có phiếu ${isOut ? 'xuất' : 'nhập'} nào. Bấm nút phía trên để lập phiếu.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -643,13 +839,59 @@ async function renderVoucherList(el, type) {
   `;
 }
 
+window.previewVoucher = async (voucherId) => {
+  const vouchers = await api('/api/vouchers');
+  const v = vouchers.find((x) => x.id === voucherId);
+  if (!v) return;
+  const s = state.master.settings || {};
+  const isOut = v.voucher_type === 'XUAT';
+  const totalQty = v.lines.reduce((a, l) => a + Number(l.qty_15 || 0), 0);
+  const totalAmt = v.lines.reduce((a, l) => a + Number(l.amount || 0), 0);
+
+  openModal(`${isOut ? 'Phiếu Xuất' : 'Phiếu Nhập'} ${v.voucher_no}`, `
+    <div class="print-sheet">
+      <div style="display:flex;justify-content:space-between;margin-bottom:10px">
+        <div><b>QC PHÒNG KHÔNG - KHÔNG QUÂN</b><br><b>${s.unit_name || 'SƯ ĐOÀN - KHO XĂNG DẦU'}</b></div>
+        <div style="text-align:center"><b style="font-size:16px">${isOut ? 'PHIẾU XUẤT XĂNG DẦU' : 'PHIẾU NHẬP XĂNG DẦU'}</b><br>Số: <b>${v.voucher_no}</b> · Ngày: ${v.voucher_date}</div>
+        <div style="text-align:right">Theo lệnh số: <b>${v.order_no || '...'}</b><br>Số xe: <b>${v.vehicle_plate || '...'}</b></div>
+      </div>
+      <div style="margin-bottom:10px">
+        ${isOut ? 'Đơn vị nhận' : 'Nhà cung cấp'}: <b>${v.partner_name || '...'}</b> · Người giao/nhận: <b>${v.person_name || '...'}</b> · Tính chất: ${v.export_nature || ''}
+      </div>
+      <table>
+        <thead>
+          <tr><th>TT</th><th>Mã số</th><th>Tên hàng</th><th>ĐVT</th><th>SL TT/Kg</th><th>T°</th><th>VCF</th><th>Thực ${isOut ? 'xuất' : 'nhập'} (15°C/Kg)</th><th>Đơn giá</th><th>Thành tiền</th></tr>
+        </thead>
+        <tbody>
+          ${v.lines.map((l, i) => `
+            <tr>
+              <td>${i + 1}</td><td>${l.item_code || ''}</td><td><b>${l.item_name}</b></td><td>${l.unit}</td>
+              <td>${fmt(l.qty_actual)}</td><td>${l.temp_c || ''}</td><td>${l.vcf || ''}</td>
+              <td><b>${fmt(l.qty_15)}</b></td><td>${fmt(l.unit_price)}</td><td>${fmt(l.amount)}</td>
+            </tr>
+          `).join('')}
+          <tr><td colspan="7" style="text-align:right"><b>CỘNG</b></td><td><b>${fmt(totalQty)}</b></td><td></td><td><b>${fmt(totalAmt)} đ</b></td></tr>
+        </tbody>
+      </table>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);text-align:center;margin-top:24px;font-weight:bold">
+        <div>NGƯỜI NHẬN</div><div>NGƯỜI GIAO</div><div>NGƯỜI VIẾT PHIẾU</div><div>THỦ TRƯỞNG ĐƠN VỊ</div>
+      </div>
+    </div>
+    <div class="no-print" style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-sec" onclick="closeModal()">Đóng</button>
+      <button class="btn" onclick="window.print()">In Phiếu</button>
+    </div>
+  `);
+};
+
 window.openVoucherModal = async (type, prefillOrderId = null) => {
   const m = state.master;
   const isOut = type === 'XUAT';
   const orders = (await api('/api/orders')).filter((o) => o.order_type === type && o.status === 'DANG_THUC_HIEN');
   const partners = m.partners.filter((p) => isOut ? p.type !== 'NCC' : p.type === 'NCC' || p.type === 'CA_HAI');
+  state.voucherLineSeq = 0;
 
-  openModal(isOut ? 'Lập Phiếu Xuất Kho' : 'Lập Phiếu Nhập Kho', `
+  openModal(isOut ? 'Lập Phiếu Xuất Kho (Nhiều mặt hàng)' : 'Lập Phiếu Nhập Kho (Nhiều mặt hàng)', `
     <form id="vForm">
       <div class="form-grid">
         <div><label>Số phiếu *</label><input name="voucher_no" required value="${isOut ? 'PX' : 'PN'}-${new Date().toISOString().slice(2,10).replace(/-/g,'')}-${Math.floor(Math.random()*90+10)}" /></div>
@@ -672,51 +914,12 @@ window.openVoucherModal = async (type, prefillOrderId = null) => {
         <div><label>Tính chất ${isOut ? 'xuất' : 'nhập'}</label><input name="export_nature" value="${isOut ? 'Cấp phát thường xuyên' : 'Nhập mua từ NCC'}" /></div>
       </div>
 
-      <hr style="border:0;border-top:1px solid #e2e9ec;margin:14px 0" />
-      <h4 style="margin:0 0 10px">Chi tiết hàng hóa</h4>
-      <div class="form-grid">
-        <div style="grid-column: 1 / -1"><label>Mặt hàng *</label>
-          <select name="item_id" id="vItemId" onchange="onVoucherItemChange('${type}')">
-            ${m.items.map((i) => `<option value="${i.id}" data-group="${i.group_type}">${i.name} (${i.unit} · Tồn: ${fmt(i.current_qty)})</option>`).join('')}
-          </select>
-        </div>
-
-        <div id="fuelFields" class="form-grid" style="grid-column: 1 / -1">
-          <div><label>Bể chứa *</label>
-            <select name="tank_id" id="vTankId">
-              ${m.tanks.map((t) => `<option value="${t.id}">${t.name} (${t.item_name || 'Trống'} · Tồn: ${fmt(t.current_qty_l15)}/${fmt(t.safe_capacity_l)} L)</option>`).join('')}
-            </select>
-          </div>
-          ${isOut ? `
-            <div><label>Trụ bơm (nếu xuất qua trụ)</label>
-              <select name="pump_id" id="vPumpId" onchange="onPumpSelect(this.value)">
-                <option value="">-- Không qua trụ --</option>
-                ${m.pumps.map((p) => `<option value="${p.id}">${p.name} (CT: ${fmt(p.meter_reading)})</option>`).join('')}
-              </select>
-            </div>
-            <div><label>Công tơ đầu</label><input type="text" inputmode="decimal" name="pump_meter_start" id="mStart" oninput="onNumInput(this);calcPumpDiff()" /></div>
-            <div><label>Công tơ cuối</label><input type="text" inputmode="decimal" name="pump_meter_end" id="mEnd" oninput="onNumInput(this);calcPumpDiff()" /></div>
-          ` : ''}
-          <div><label>Số lượng thực tế (Lít TT)</label><input type="text" inputmode="decimal" name="qty_actual" id="qtyActual" value="1.000" oninput="onNumInput(this);calcV15()" /></div>
-          <div><label>Nhiệt độ (°C)</label><input type="number" step="0.1" name="temp_c" value="28" /></div>
-          <div><label>Tỷ trọng 15°C</label><input type="number" step="0.0001" name="density_15" value="0.74" /></div>
-          <div><label>Hệ số VCF</label><input type="number" step="0.0001" name="vcf" id="vcfInput" value="0.984" oninput="calcV15()" /></div>
-          <div><label>Quy đổi Lít 15°C *</label><input type="text" inputmode="decimal" name="qty_15" id="qty15" value="984" oninput="onNumInput(this)" /></div>
-        </div>
-
-        <div id="dmnFields" class="form-grid hidden" style="grid-column: 1 / -1">
-          ${isOut ? `
-            <div><label>Chọn Lô DMN xuất (FIFO/FEFO) *</label><select name="dmn_lot_id" id="vLotId"></select></div>
-          ` : `
-            <div><label>Số lô *</label><input name="lot_no" placeholder="VD: LO-2026-01" /></div>
-            <div><label>Ngày sản xuất</label><input type="date" name="mfg_date" value="${todayStr()}" /></div>
-            <div><label>Hạn sử dụng</label><input type="date" name="exp_date" /></div>
-            <div><label>Quy cách</label><input name="spec" value="Phuy / Thùng" /></div>
-            <div><label>Vị trí kho</label><input name="location" value="Kho DMN" /></div>
-          `}
-          <div><label>Số lượng (Kg) *</label><input type="text" inputmode="decimal" name="dmn_qty" id="dmnQty" value="100" oninput="onNumInput(this)" /></div>
-        </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px">
+        <h4 style="margin:0">Danh sách Mặt hàng trên phiếu</h4>
+        <button type="button" class="btn btn-sec btn-sm" onclick="addVoucherLine('${type}')">+ Thêm dòng hàng</button>
       </div>
+      ${isOut ? '<div class="notice warn" style="margin:6px 0 10px">Lưu ý: Bể/Lô <b>Dự trữ</b> bị khóa không cho xuất. Lượng được phép xuất = Tồn - Dự trữ bắt buộc.</div>' : ''}
+      <div id="voucherLinesContainer"></div>
 
       <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
         <button type="button" class="btn btn-sec" onclick="closeModal()">Hủy</button>
@@ -724,14 +927,85 @@ window.openVoucherModal = async (type, prefillOrderId = null) => {
       </div>
     </form>
   `);
-  onVoucherItemChange(type);
+  addVoucherLine(type);
 };
 
-window.onVoucherItemChange = (type) => {
-  const sel = document.getElementById('vItemId');
+window.addVoucherLine = (type) => {
+  const m = state.master;
+  const isOut = type === 'XUAT';
+  const idx = ++state.voucherLineSeq;
+  const availTanks = isOut ? m.tanks.filter((t) => t.mode !== 'Dự trữ' && t.mode !== 'Sửa chữa') : m.tanks.filter((t) => t.mode !== 'Sửa chữa');
+
+  const div = document.createElement('div');
+  div.className = 'vline-card';
+  div.id = `vline_${idx}`;
+  div.innerHTML = `
+    <div class="vline-head">
+      <span>Dòng hàng #${idx}</span>
+      <button type="button" class="btn btn-sec btn-sm" onclick="removeVoucherLine(${idx})">✕ Xóa dòng</button>
+    </div>
+    <div class="form-grid">
+      <div style="grid-column: 1 / -1"><label>Mặt hàng *</label>
+        <select class="vl-item" onchange="onLineItemChange(${idx}, '${type}')">
+          ${m.items.map((i) => {
+            const allow = Math.max(0, i.current_qty - (i.reserve_required || 0));
+            return `<option value="${i.id}" data-group="${i.group_type}">${i.name} (${i.unit} · Tồn: ${fmt(i.current_qty)}${isOut ? ` · Được xuất: ${fmt(allow)}` : ''})</option>`;
+          }).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="form-grid vl-fuel" style="margin-top:8px">
+      <div><label>Bể chứa *</label>
+        <select class="vl-tank">
+          ${availTanks.map((t) => `<option value="${t.id}">${t.name} (${t.item_name || 'Trống'} · Tồn: ${fmt(t.current_qty_l15)}/${fmt(t.safe_capacity_l)} L)</option>`).join('')}
+        </select>
+      </div>
+      ${isOut ? `
+        <div><label>Trụ bơm</label>
+          <select class="vl-pump" onchange="onLinePumpSelect(${idx}, this.value)">
+            <option value="">-- Không qua trụ --</option>
+            ${m.pumps.map((p) => `<option value="${p.id}">${p.name} (CT: ${fmt(p.meter_reading)})</option>`).join('')}
+          </select>
+        </div>
+        <div><label>Công tơ đầu</label><input type="text" inputmode="decimal" class="vl-mstart" oninput="onNumInput(this);calcLinePump(${idx})" /></div>
+        <div><label>Công tơ cuối</label><input type="text" inputmode="decimal" class="vl-mend" oninput="onNumInput(this);calcLinePump(${idx})" /></div>
+      ` : ''}
+      <div><label>Lít TT *</label><input type="text" inputmode="decimal" class="vl-qact" value="1.000" oninput="onNumInput(this);calcLineV15(${idx})" /></div>
+      <div><label>T° (°C)</label><input type="number" step="0.1" class="vl-temp" value="28" /></div>
+      <div><label>Tỷ trọng 15°C</label><input type="number" step="0.0001" class="vl-dens" value="0.74" /></div>
+      <div><label>VCF</label><input type="number" step="0.0001" class="vl-vcf" value="0.984" oninput="calcLineV15(${idx})" /></div>
+      <div><label>Lít 15°C *</label><input type="text" inputmode="decimal" class="vl-q15" value="984" oninput="onNumInput(this)" /></div>
+    </div>
+    <div class="form-grid vl-dmn hidden" style="margin-top:8px">
+      ${isOut ? `
+        <div><label>Chọn Lô DMN xuất (chỉ lô Thường xuyên) *</label><select class="vl-lot"></select></div>
+      ` : `
+        <div><label>Số lô *</label><input class="vl-lotno" placeholder="VD: LO-2026-01" /></div>
+        <div><label>Ngày SX</label><input type="date" class="vl-mfg" value="${todayStr()}" /></div>
+        <div><label>Hạn dùng</label><input type="date" class="vl-exp" /></div>
+        <div><label>Quy cách</label><input class="vl-spec" value="Phuy / Thùng" /></div>
+        <div><label>Vị trí</label><input class="vl-loc" value="Kho DMN" /></div>
+        <div><label>Chế độ lô</label><select class="vl-res"><option value="0">Thường xuyên (được xuất)</option><option value="1">Dự trữ (khóa xuất)</option></select></div>
+      `}
+      <div><label>Số lượng (Kg) *</label><input type="text" inputmode="decimal" class="vl-dmnqty" value="100" oninput="onNumInput(this)" /></div>
+    </div>
+  `;
+  document.getElementById('voucherLinesContainer').appendChild(div);
+  onLineItemChange(idx, type);
+};
+
+window.removeVoucherLine = (idx) => {
+  const container = document.getElementById('voucherLinesContainer');
+  if (container.children.length <= 1) return showToast('Phiếu phải có ít nhất 1 dòng hàng.', true);
+  document.getElementById(`vline_${idx}`)?.remove();
+};
+
+window.onLineItemChange = (idx, type) => {
+  const card = document.getElementById(`vline_${idx}`);
+  const sel = card.querySelector('.vl-item');
   const group = sel.options[sel.selectedIndex].getAttribute('data-group');
-  const fuelDiv = document.getElementById('fuelFields');
-  const dmnDiv = document.getElementById('dmnFields');
+  const fuelDiv = card.querySelector('.vl-fuel');
+  const dmnDiv = card.querySelector('.vl-dmn');
   if (group === 'FUEL') {
     fuelDiv.classList.remove('hidden');
     dmnDiv.classList.add('hidden');
@@ -739,66 +1013,76 @@ window.onVoucherItemChange = (type) => {
     fuelDiv.classList.add('hidden');
     dmnDiv.classList.remove('hidden');
     if (type === 'XUAT') {
-      const lotSel = document.getElementById('vLotId');
-      const lots = state.master.dmn_lots.filter((l) => l.item_id === Number(sel.value) && l.current_qty > 0);
+      const lotSel = card.querySelector('.vl-lot');
+      const lots = state.master.dmn_lots.filter((l) => l.item_id === Number(sel.value) && l.current_qty > 0 && !l.is_reserve);
       lotSel.innerHTML = lots.length
-        ? lots.map((l) => `<option value="${l.id}">${l.lot_no} (NSX: ${l.mfg_date || '-'} · Tồn: ${fmt(l.current_qty)} Kg)</option>`).join('')
-        : '<option value="">-- Hết tồn kho mặt hàng này --</option>';
+        ? lots.map((l) => `<option value="${l.id}">${l.lot_no} (NSX: ${l.mfg_date || '-'} · HSD: ${l.exp_date || '-'} · Tồn: ${fmt(l.current_qty)} Kg)</option>`).join('')
+        : '<option value="">-- Không có lô Thường xuyên khả dụng --</option>';
     }
   }
 };
 
-window.onPumpSelect = (pumpId) => {
+window.onLinePumpSelect = (idx, pumpId) => {
   const p = state.master.pumps.find((x) => x.id === Number(pumpId));
-  if (p) {
-    document.getElementById('mStart').value = fmtInput(p.meter_reading);
-    if (p.tank_id) document.getElementById('vTankId').value = p.tank_id;
+  const card = document.getElementById(`vline_${idx}`);
+  if (p && card) {
+    card.querySelector('.vl-mstart').value = fmtInput(p.meter_reading);
+    if (p.tank_id) card.querySelector('.vl-tank').value = p.tank_id;
   }
 };
 
-window.calcPumpDiff = () => {
-  const s = parseNum(document.getElementById('mStart')?.value);
-  const e = parseNum(document.getElementById('mEnd')?.value);
+window.calcLinePump = (idx) => {
+  const card = document.getElementById(`vline_${idx}`);
+  const s = parseNum(card.querySelector('.vl-mstart')?.value);
+  const e = parseNum(card.querySelector('.vl-mend')?.value);
   if (e > s) {
-    document.getElementById('qtyActual').value = fmtInput(Number((e - s).toFixed(2)));
-    calcV15();
+    card.querySelector('.vl-qact').value = fmtInput(Number((e - s).toFixed(2)));
+    calcLineV15(idx);
   }
 };
 
-window.calcV15 = () => {
-  const tt = parseNum(document.getElementById('qtyActual').value);
-  const vcf = Number(document.getElementById('vcfInput').value || 1);
-  document.getElementById('qty15').value = fmtInput(Number((tt * vcf).toFixed(2)));
+window.calcLineV15 = (idx) => {
+  const card = document.getElementById(`vline_${idx}`);
+  const tt = parseNum(card.querySelector('.vl-qact').value);
+  const vcf = Number(card.querySelector('.vl-vcf').value || 1);
+  card.querySelector('.vl-q15').value = fmtInput(Number((tt * vcf).toFixed(2)));
 };
 
 window.submitVoucher = async (type) => {
   const fd = new FormData(document.getElementById('vForm'));
-  const itemSel = document.getElementById('vItemId');
-  const group = itemSel.options[itemSel.selectedIndex].getAttribute('data-group');
-  const line = { item_id: Number(fd.get('item_id')) };
-
-  if (group === 'FUEL') {
-    line.tank_id = Number(fd.get('tank_id'));
-    line.pump_id = fd.get('pump_id') ? Number(fd.get('pump_id')) : null;
-    line.pump_meter_start = parseNum(fd.get('pump_meter_start'));
-    line.pump_meter_end = parseNum(fd.get('pump_meter_end'));
-    line.qty_actual = parseNum(fd.get('qty_actual'));
-    line.temp_c = Number(fd.get('temp_c') || 0);
-    line.density_15 = Number(fd.get('density_15') || 0);
-    line.vcf = Number(fd.get('vcf') || 1);
-    line.qty_15 = parseNum(fd.get('qty_15'));
-  } else {
-    line.qty_actual = parseNum(fd.get('dmn_qty'));
-    line.qty_15 = line.qty_actual;
-    if (type === 'XUAT') line.dmn_lot_id = fd.get('dmn_lot_id') ? Number(fd.get('dmn_lot_id')) : null;
-    else {
-      line.lot_no = fd.get('lot_no');
-      line.mfg_date = fd.get('mfg_date');
-      line.exp_date = fd.get('exp_date');
-      line.spec = fd.get('spec');
-      line.location = fd.get('location');
+  const cards = [...document.querySelectorAll('#voucherLinesContainer .vline-card')];
+  const lines = cards.map((card) => {
+    const sel = card.querySelector('.vl-item');
+    const group = sel.options[sel.selectedIndex].getAttribute('data-group');
+    const line = { item_id: Number(sel.value) };
+    if (group === 'FUEL') {
+      line.tank_id = Number(card.querySelector('.vl-tank').value);
+      const pumpEl = card.querySelector('.vl-pump');
+      line.pump_id = pumpEl && pumpEl.value ? Number(pumpEl.value) : null;
+      line.pump_meter_start = parseNum(card.querySelector('.vl-mstart')?.value);
+      line.pump_meter_end = parseNum(card.querySelector('.vl-mend')?.value);
+      line.qty_actual = parseNum(card.querySelector('.vl-qact').value);
+      line.temp_c = Number(card.querySelector('.vl-temp').value || 0);
+      line.density_15 = Number(card.querySelector('.vl-dens').value || 0);
+      line.vcf = Number(card.querySelector('.vl-vcf').value || 1);
+      line.qty_15 = parseNum(card.querySelector('.vl-q15').value);
+    } else {
+      line.qty_actual = parseNum(card.querySelector('.vl-dmnqty').value);
+      line.qty_15 = line.qty_actual;
+      if (type === 'XUAT') {
+        const lotEl = card.querySelector('.vl-lot');
+        line.dmn_lot_id = lotEl && lotEl.value ? Number(lotEl.value) : null;
+      } else {
+        line.lot_no = card.querySelector('.vl-lotno').value;
+        line.mfg_date = card.querySelector('.vl-mfg').value;
+        line.exp_date = card.querySelector('.vl-exp').value;
+        line.spec = card.querySelector('.vl-spec').value;
+        line.location = card.querySelector('.vl-loc').value;
+        line.is_reserve = Number(card.querySelector('.vl-res').value || 0);
+      }
     }
-  }
+    return line;
+  });
 
   try {
     await api('/api/vouchers', {
@@ -813,12 +1097,12 @@ window.submitVoucher = async (type) => {
         person_name: fd.get('person_name'),
         person_id_doc: fd.get('person_id_doc'),
         export_nature: fd.get('export_nature'),
-        lines: [line],
+        lines,
       }),
     });
     closeModal();
     await loadMaster();
-    showToast(`Đã ghi sổ phiếu ${type === 'NHAP' ? 'nhập' : 'xuất'} thành công!`);
+    showToast(`Đã ghi sổ phiếu ${type === 'NHAP' ? 'nhập' : 'xuất'} (${lines.length} mặt hàng) thành công!`);
     switchTab(state.tab === 'overview' ? 'overview' : type === 'NHAP' ? 'inbound' : 'outbound');
   } catch (e) { showToast(e.message, true); }
 };
@@ -829,7 +1113,7 @@ async function renderTanks(el) {
   const logs = await api('/api/tank-logs');
   document.getElementById('topbarActions').innerHTML = `
     <button class="btn" onclick="openTankLogModal()">+ Ghi đo bể</button>
-    <button class="btn btn-sec" onclick="openTransferModal()">Chuyển bể nội bộ</button>
+    <button class="btn btn-sec" onclick="openTransferModal()">Dồn dịch / Chuyển bể</button>
     ${exportLink('/api/export/be-chua', 'Xuất Sổ Bể (Excel)')}
   `;
 
@@ -844,7 +1128,13 @@ async function renderTanks(el) {
               <tr>
                 <td><b>${t.name}</b></td>
                 <td>${t.tank_type}</td>
-                <td><span class="badge ${t.mode === 'Dự trữ' ? 'warn' : t.mode === 'Sửa chữa' ? 'muted' : ''}">${t.mode}</span></td>
+                <td>
+                  <select style="width:125px;padding:4px 6px" onchange="changeTankMode(${t.id}, this.value, ${t.item_id || 'null'}, ${t.safe_capacity_l})">
+                    <option ${t.mode === 'Thường xuyên' ? 'selected' : ''}>Thường xuyên</option>
+                    <option ${t.mode === 'Dự trữ' ? 'selected' : ''}>Dự trữ</option>
+                    <option ${t.mode === 'Sửa chữa' ? 'selected' : ''}>Sửa chữa</option>
+                  </select>
+                </td>
                 <td>${t.item_name || '-'}</td>
                 <td>${fmt(t.capacity_l)} L</td>
                 <td>${fmt(t.safe_capacity_l)} L</td>
@@ -877,6 +1167,12 @@ async function renderTanks(el) {
   `;
 }
 
+window.changeTankMode = async (id, mode, itemId, safeCap) => {
+  await api(`/api/tanks/${id}`, { method: 'PUT', body: JSON.stringify({ mode, item_id: itemId, safe_capacity_l: safeCap }) });
+  await loadMaster();
+  showToast(`Đã cập nhật chế độ bể sang "${mode}"`);
+};
+
 window.openTankLogModal = () => {
   const m = state.master;
   openModal('Ghi nhận Đo bể định kỳ (BE CHUA A 3)', `
@@ -899,10 +1195,10 @@ window.openTankLogModal = () => {
 
 window.openTransferModal = () => {
   const m = state.master;
-  openModal('Chuyển bể nội bộ', `
+  openModal('Dồn dịch / Chuyển bể nội bộ (Chứa tối đa, giảm hao hụt / Đổi lượng)', `
     <form id="transferForm" class="form-grid">
-      <div><label>Từ bể</label><select name="from_tank_id">${m.tanks.filter((t) => t.current_qty_l15 > 0).map((t) => `<option value="${t.id}">${t.name} (${fmt(t.current_qty_l15)} L)</option>`).join('')}</select></div>
-      <div><label>Sang bể</label><select name="to_tank_id">${m.tanks.map((t) => `<option value="${t.id}">${t.name} (${fmt(t.current_qty_l15)}/${fmt(t.safe_capacity_l)} L)</option>`).join('')}</select></div>
+      <div><label>Từ bể</label><select name="from_tank_id">${m.tanks.filter((t) => t.current_qty_l15 > 0).map((t) => `<option value="${t.id}">${t.name} [${t.mode}] (${fmt(t.current_qty_l15)} L)</option>`).join('')}</select></div>
+      <div><label>Sang bể</label><select name="to_tank_id">${m.tanks.map((t) => `<option value="${t.id}">${t.name} [${t.mode}] (${fmt(t.current_qty_l15)}/${fmt(t.safe_capacity_l)} L)</option>`).join('')}</select></div>
       <div><label>Số lượng chuyển (Lít 15°C)</label>${numInputHtml('name="qty_l15"', 2000)}</div>
       <div><label>Ngày chuyển</label><input type="date" name="log_date" value="${todayStr()}" /></div>
     </form>
@@ -935,7 +1231,7 @@ window.submitTransfer = async () => {
     await api('/api/tank-transfer', { method: 'POST', body: JSON.stringify(obj) });
     closeModal();
     await loadMaster();
-    showToast('Đã chuyển bể thành công!');
+    showToast('Đã chuyển bể / dồn dịch thành công!');
     switchTab('tanks');
   } catch (e) { showToast(e.message, true); }
 };
@@ -985,37 +1281,54 @@ window.savePump = async (id) => {
   } catch (e) { showToast(e.message, true); }
 };
 
-// 7. KHO DMN
+// 7. KHO DMN (THEO LÔ, NSX, HẠN DÙNG, KHÓA DỰ TRỮ)
 async function renderDmn(el) {
   const lots = state.master.dmn_lots;
+  const now = Date.now();
   document.getElementById('topbarActions').innerHTML = exportLink('/api/export/the-kho', 'Xuất Thẻ Kho DMN (Excel)');
   el.innerHTML = `
     <div class="card">
-      <h3>Thẻ kho Dầu mỡ nhờn theo Lô & Ngày sản xuất (${lots.length} lô)</h3>
+      <h3>Thẻ kho Dầu mỡ nhờn theo Lô, NSX & Hạn sử dụng (${lots.length} lô)</h3>
       <div class="scroll">
         <table>
-          <thead><tr><th>Thẻ kho</th><th>Tên DMN</th><th>Số lô</th><th>Ngày SX</th><th>Hạn dùng</th><th>Ngày nhập</th><th>Quy cách</th><th>Vị trí</th><th>Tồn đầu</th><th>Tồn hiện tại</th></tr></thead>
+          <thead><tr><th>Thẻ kho</th><th>Tên DMN</th><th>Số lô</th><th>Chế độ</th><th>Ngày SX</th><th>Hạn dùng</th><th>Vị trí</th><th>Tồn hiện tại</th></tr></thead>
           <tbody>
-            ${lots.map((l) => `
-              <tr>
-                <td><b>${l.card_no || '-'}</b></td>
-                <td>${l.item_name}</td>
-                <td><span class="badge">${l.lot_no}</span></td>
-                <td>${l.mfg_date || '-'}</td>
-                <td>${l.exp_date || '-'}</td>
-                <td>${l.import_date || '-'}</td>
-                <td>${l.spec || '-'}</td>
-                <td>${l.location || '-'}</td>
-                <td>${fmt(l.opening_qty)} Kg</td>
-                <td><b>${fmt(l.current_qty)} Kg</b></td>
-              </tr>
-            `).join('')}
+            ${lots.map((l) => {
+              const expDays = l.exp_date ? Math.round((new Date(l.exp_date).getTime() - now) / 86400000) : null;
+              const expBadge = expDays !== null && expDays <= 90 ? `<span class="badge danger">Còn ${expDays} ngày</span>` : (l.exp_date || '-');
+              return `
+                <tr>
+                  <td><b>${l.card_no || '-'}</b></td>
+                  <td>${l.item_name}</td>
+                  <td><span class="badge">${l.lot_no}</span></td>
+                  <td>
+                    <select style="width:125px;padding:4px 6px" onchange="toggleLotReserve(${l.id}, this.value, '${l.exp_date || ''}', '${l.location || ''}', '${l.spec || ''}')">
+                      <option value="0" ${!l.is_reserve ? 'selected' : ''}>Thường xuyên</option>
+                      <option value="1" ${l.is_reserve ? 'selected' : ''}>Dự trữ (Khóa)</option>
+                    </select>
+                  </td>
+                  <td>${l.mfg_date || '-'}</td>
+                  <td>${expBadge}</td>
+                  <td>${l.location || '-'}</td>
+                  <td><b>${fmt(l.current_qty)} Kg</b></td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
     </div>
   `;
 }
+
+window.toggleLotReserve = async (id, isReserve, exp_date, location, spec) => {
+  await api(`/api/dmn-lots/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ is_reserve: Number(isReserve), exp_date, location, spec }),
+  });
+  await loadMaster();
+  showToast(Number(isReserve) ? 'Đã chuyển lô sang Dự trữ (khóa xuất)!' : 'Đã chuyển lô sang Thường xuyên!');
+};
 
 // 8. XE & RA VÀO KHO
 async function renderGate(el) {
@@ -1296,7 +1609,7 @@ async function renderReports(el) {
     { id: 'be-chua', label: '3. Sổ Theo dõi bể' },
     { id: 'the-kho', label: '4. Thẻ kho DMN' },
     { id: 'dang-ky-pt', label: '5. Sổ Xe ra/vào' },
-    { id: 'du-tru', label: '6. Sổ Dự trữ' },
+    { id: 'du-tru', label: '6. Sổ Dự trữ & HSD' },
   ];
 
   el.innerHTML = `
@@ -1425,11 +1738,12 @@ async function renderBookView(id) {
         </div>
         <div class="scroll">
           <table>
-            <thead><tr><th>Thẻ kho</th><th>Tên DMN</th><th>Số lô</th><th>Ngày SX</th><th>Hạn dùng</th><th>Quy cách</th><th>Vị trí</th><th>Tồn đầu</th><th>Tồn hiện tại</th></tr></thead>
+            <thead><tr><th>Thẻ kho</th><th>Tên DMN</th><th>Số lô</th><th>Chế độ</th><th>Ngày SX</th><th>Hạn dùng</th><th>Quy cách</th><th>Vị trí</th><th>Tồn đầu</th><th>Tồn hiện tại</th></tr></thead>
             <tbody>
               ${lots.map((l) => `
                 <tr>
                   <td><b>${l.card_no || '-'}</b></td><td>${l.item_name}</td><td><span class="badge">${l.lot_no}</span></td>
+                  <td><span class="badge ${l.is_reserve ? 'warn' : ''}">${l.is_reserve ? 'Dự trữ' : 'Thường xuyên'}</span></td>
                   <td>${l.mfg_date || '-'}</td><td>${l.exp_date || '-'}</td><td>${l.spec || '-'}</td>
                   <td>${l.location || '-'}</td><td>${fmt(l.opening_qty)} Kg</td><td><b>${fmt(l.current_qty)} Kg</b></td>
                 </tr>
@@ -1467,17 +1781,21 @@ async function renderBookView(id) {
     box.innerHTML = `
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <h3 style="margin:0">Sổ Dự trữ Xăng dầu & DMN (3-07/XD-14)</h3>
+          <h3 style="margin:0">Sổ Dự trữ & Lượng được phép xuất (Số 3-07/XD-14)</h3>
           ${exportLink('/api/export/du-tru', 'Xuất Excel Sổ Dự trữ', 'btn')}
         </div>
+        <div class="notice warn">Lượng <b>Dự trữ</b> không được phép xuất trực tiếp. Chỉ phần <b>Được phép xuất</b> mới xuất cấp phát thường xuyên.</div>
         <div class="scroll">
           <table>
-            <thead><tr><th>STT</th><th>Mã hàng</th><th>Tên hàng</th><th>ĐVT</th><th>Phải có (ĐM)</th><th>Tồn bể Dự trữ</th><th>Tổng hiện có</th></tr></thead>
+            <thead><tr><th>STT</th><th>Mã hàng</th><th>Tên hàng</th><th>ĐVT</th><th>Dự trữ bắt buộc (ĐM)</th><th>Đang giữ Dự trữ</th><th>Tổng hiện có</th><th>Được phép xuất</th></tr></thead>
             <tbody>
               ${rows.map((r, i) => `
                 <tr>
                   <td>${i + 1}</td><td>${r.code}</td><td><b>${r.name}</b></td><td>${r.unit}</td>
-                  <td>${fmt(r.reserve_required)}</td><td>${fmt(r.tank_reserve_qty)}</td><td><b>${fmt(r.current_qty)}</b></td>
+                  <td><input type="text" inputmode="decimal" value="${fmtInput(r.reserve_required)}" style="width:100px;padding:4px 6px" onchange="updateReserveReq(${r.id}, this.value, ${r.price_in || 0}, ${r.price_out || 0})" /></td>
+                  <td><span class="badge warn">${fmt(r.reserve_held)}</span></td>
+                  <td>${fmt(r.current_qty)}</td>
+                  <td><b style="color:#087e70">${fmt(r.allowed_export)}</b></td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1487,6 +1805,13 @@ async function renderBookView(id) {
     `;
   }
 }
+
+window.updateReserveReq = async (itemId, val, priceIn, priceOut) => {
+  await api(`/api/items/${itemId}`, { method: 'PUT', body: JSON.stringify({ reserve_required: parseNum(val), price_in: priceIn, price_out: priceOut }) });
+  await loadMaster();
+  showToast('Đã cập nhật định mức dự trữ!');
+  renderBookView('du-tru');
+};
 
 function renderNxtTable(rows) {
   return `

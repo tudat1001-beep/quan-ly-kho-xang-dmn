@@ -266,7 +266,37 @@ function initSchema() {
       closed_at TEXT DEFAULT (datetime('now', 'localtime')),
       note TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS order_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      delivery_date TEXT NOT NULL,
+      vehicle_plate TEXT,
+      driver_name TEXT,
+      person_name TEXT,
+      person_id_doc TEXT,
+      item_id INTEGER NOT NULL REFERENCES items(id),
+      tank_id INTEGER REFERENCES tanks(id),
+      lot_no TEXT,
+      mfg_date TEXT,
+      exp_date TEXT,
+      spec TEXT,
+      location TEXT,
+      qty_actual REAL DEFAULT 0,
+      temp_c REAL DEFAULT 28,
+      density_15 REAL DEFAULT 0.74,
+      vcf REAL DEFAULT 0.984,
+      qty_15 REAL DEFAULT 0,
+      voucher_id INTEGER REFERENCES vouchers(id),
+      note TEXT
+    );
   `);
+
+  // Safe migrations for existing DB
+  const lotCols = db.prepare("PRAGMA table_info('dmn_lots')").all().map((c) => c.name);
+  if (!lotCols.includes('is_reserve')) {
+    db.exec('ALTER TABLE dmn_lots ADD COLUMN is_reserve INTEGER DEFAULT 0;');
+  }
 }
 
 module.exports = { getDb, closeDb, initSchema, DB_PATH, DATA_DIR };
