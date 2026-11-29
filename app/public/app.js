@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { id: 'loss', label: '11. Hao hụt tháng', desc: 'Phân tích hao hụt theo định mức Phụ lục 1B (BAO CAO HH).' },
   { id: 'reports', label: '12. Sổ sách & Báo cáo', desc: 'Xem trực tiếp, in chuẩn mẫu và xuất Excel đủ 6 loại sổ.' },
   { id: 'settings', label: '13. Cài đặt & Sao lưu', desc: 'Định mức dự trữ, đối tác, mở khóa kỳ và sao lưu/phục hồi.' },
+  { id: 'guide', label: '14. Hướng dẫn sử dụng', desc: 'Quy trình 6 bước vận hành kho xăng dầu & DMN.' },
 ];
 
 const IS_STATIC_DEMO = location.hostname.endsWith('github.io') || location.protocol === 'file:';
@@ -520,6 +521,7 @@ async function renderTab(id, el) {
     case 'loss': return renderLoss(el);
     case 'reports': return renderReports(el);
     case 'settings': return renderSettings(el);
+    case 'guide': return renderGuide(el);
   }
 }
 
@@ -1969,5 +1971,31 @@ window.restoreDb = async (input) => {
     switchTab('overview');
   } catch (e) { showToast(e.message, true); }
 };
+
+// 14. HƯỚNG DẪN SỬ DỤNG
+function renderGuide(el) {
+  el.innerHTML = `
+    <div class="card">
+      <h3>Quy trình vận hành kho 6 bước</h3>
+      <ol style="line-height:1.8;padding-left:20px">
+        <li><b>Đăng ký xe ra vào (Mục 8):</b> Ghi biển số xe, lái xe, CCCD, lý do, giờ vào. Khi xe ra bấm <i>Ghi giờ ra</i>.</li>
+        <li><b>Tiếp nhận & Nhập kho (Mục 2 & 3):</b>
+          <ul>
+            <li><b>Nhập 1 lần (1 hoặc nhiều mặt hàng):</b> Vào <i>3. Nhập kho → + Lập Phiếu Nhập</i>, bấm <i>+ Thêm dòng hàng</i> nếu có nhiều mặt hàng. Phần mềm kiểm tra giới hạn dung tích an toàn bể.</li>
+            <li><b>Lệnh nhập lớn nhiều chuyến, nhiều ngày:</b> Tạo lệnh tại <i>2. Phiếu / Lệnh trên</i>, bấm <i>+ Ghi chuyến xe</i> cho từng xe về; xong hết bấm <i>Tổng hợp → 1 Phiếu Nhập</i> để ra 1 phiếu chung.</li>
+          </ul>
+        </li>
+        <li><b>Xuất kho & Cấp phát (Mục 4):</b> Bấm <i>+ Lập Phiếu Xuất</i>, chọn nhiều dòng hàng nếu cần, chọn trụ bơm nhập công tơ đầu/cuối. <b>Bể/Lô Dự trữ bị khóa không cho xuất</b>. Sau khi lưu bấm <i>Xem/In Mẫu</i> hoặc tải Excel.</li>
+        <li><b>Đo bể, Dồn dịch & Bảo quản (Mục 5, 6, 9):</b> Ghi đo bể hằng ngày (<i>BE CHUA A 3</i>), thực hiện <i>Dồn dịch / Chuyển bể</i> để chứa tối đa và giảm hao hụt, ghi nhật ký bảo quản.</li>
+        <li><b>Theo dõi Dự trữ & Hạn sử dụng (Mục 7 & 12):</b> Kiểm tra hạn dùng từng lô DMN (cảnh báo khi còn ≤ 90 ngày), theo dõi lượng Dự trữ bắt buộc và lượng Được phép xuất tại <i>12. Sổ sách → 6. Sổ Dự trữ & HSD</i>.</li>
+        <li><b>Kiểm kê tháng & Tính hao hụt (Mục 10 & 11):</b> Cuối tháng lập <i>Biên bản Kiểm kê (KK 26)</i>, đối chiếu thực tế với sổ sách, xem <i>Báo cáo Hao hụt (2-03/XD-14)</i> rồi bấm <i>Chốt & Khóa sổ kỳ</i>.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h3>Lưu ý Sao lưu & Phục hồi (Mục 13)</h3>
+      <p>Định kỳ cuối tháng bấm <b>Tải file Sao lưu (.db)</b> trong mục <i>13. Cài đặt & Sao lưu</i> để lưu dự phòng dữ liệu ra USB/Google Drive.</p>
+    </div>
+  `;
+}
 
 switchTab('overview');
